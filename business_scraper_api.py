@@ -9,6 +9,7 @@ import threading
 from datetime import datetime
 import os
 import re
+import webbrowser
 from typing import List, Dict, Optional
 
 # Modern theme setup
@@ -26,6 +27,7 @@ class BusinessScraperAPI:
         self.is_scraping = False
         self.current_progress = 0
         self.total_results = 0
+        self.current_hovered_item = None
 
         # API configurations
         self.api_configs = {
@@ -89,17 +91,31 @@ class BusinessScraperAPI:
         ctk.CTkLabel(search_frame, text="🔍 Suchkonfiguration",
                     font=ctk.CTkFont(size=18, weight="bold")).pack(pady=(15, 10))
 
-        # Business type
+        # Business type with suggestions
         ctk.CTkLabel(search_frame, text="Geschäftstyp:").pack(anchor="w", padx=15, pady=(5, 0))
-        self.business_type = ctk.CTkEntry(search_frame, placeholder_text="Restaurant, Hotel, Zahnarzt...")
-        self.business_type.pack(fill="x", padx=15, pady=5)
-        self.business_type.insert(0, "Restaurant")
+        
+        # Create a frame for the business type input and suggestions
+        business_type_frame = ctk.CTkFrame(search_frame, fg_color="transparent")
+        business_type_frame.pack(fill="x", padx=15, pady=5)
+        
+        self.business_type = ctk.CTkEntry(business_type_frame, placeholder_text="z.B. fußpflege, kfz, restaurant...")
+        self.business_type.pack(fill="x", pady=(0, 5))
+        self.business_type.insert(0, "fußpflege")
+        
+        # Add suggestions dropdown
+        self.business_suggestions = ctk.CTkOptionMenu(
+            business_type_frame,
+            values=self.get_common_business_types(),
+            command=self.on_suggestion_selected
+        )
+        self.business_suggestions.pack(fill="x")
+        self.business_suggestions.set("💡 Häufige Suchbegriffe...")
 
         # Location
         ctk.CTkLabel(search_frame, text="Standort:").pack(anchor="w", padx=15, pady=(10, 0))
-        self.location = ctk.CTkEntry(search_frame, placeholder_text="Berlin, München, Hamburg...")
+        self.location = ctk.CTkEntry(search_frame, placeholder_text="Amstetten, Berlin, München...")
         self.location.pack(fill="x", padx=15, pady=5)
-        self.location.insert(0, "Berlin, Deutschland")
+        self.location.insert(0, "Amstetten")
 
         # Radius
         ctk.CTkLabel(search_frame, text="Radius (km):").pack(anchor="w", padx=15, pady=(10, 0))
@@ -112,9 +128,9 @@ class BusinessScraperAPI:
 
         # Max results
         ctk.CTkLabel(search_frame, text="Max. Ergebnisse:").pack(anchor="w", padx=15, pady=(10, 0))
-        self.max_results = ctk.CTkEntry(search_frame, placeholder_text="50")
+        self.max_results = ctk.CTkEntry(search_frame, placeholder_text="100")
         self.max_results.pack(fill="x", padx=15, pady=(5, 15))
-        self.max_results.insert(0, "50")
+        self.max_results.insert(0, "100")
 
         # API Selection
         api_frame = ctk.CTkFrame(self.sidebar, corner_radius=10)
@@ -227,8 +243,24 @@ class BusinessScraperAPI:
         h_scrollbar = ttk.Scrollbar(table_frame, orient="horizontal", command=self.tree.xview)
         self.tree.configure(yscrollcommand=v_scrollbar.set, xscrollcommand=h_scrollbar.set)
 
+        # Bind events for interaction
+        self.tree.bind("<Button-3>", self.on_right_click)  # Right-click
+        self.tree.bind("<Control-Button-1>", self.on_ctrl_click)  # Ctrl+Click
+        self.tree.bind("<Button-1>", self.on_left_click)  # Regular click
+        self.tree.bind("<Motion>", self.on_mouse_motion)  # Track mouse movement
+        
         self.tree.pack(side="left", fill="both", expand=True)
         v_scrollbar.pack(side="right", fill="y")
+
+        # Filter and control frame
+        filter_frame = ctk.CTkFrame(self.results_tab, corner_radius=10, height=60)
+        filter_frame.pack(fill="x", padx=10, pady=(0, 10))
+        filter_frame.pack_propagate(False)
+
+        # Filter checkbox
+        self.filter_no_website = ctk.CTkCheckBox(filter_frame, text="Nur Unternehmen ohne Website anzeigen",
+                                                 command=self.apply_filter)
+        self.filter_no_website.pack(side="left", padx=15, pady=15)
 
         # Export button
         export_frame = ctk.CTkFrame(self.results_tab, corner_radius=10, height=60)
@@ -300,6 +332,43 @@ class BusinessScraperAPI:
             if default:
                 checkbox.select()
             self.export_fields[field_key] = checkbox
+
+    def get_common_business_types(self) -> List[str]:
+        """Get list of common business types for suggestions dropdown"""
+        return [
+            "💡 Häufige Suchbegriffe...",
+            "🦶 fußpflege",
+            "🦶 podologie",
+            "✂️ friseur",
+            "💄 kosmetik",
+            "🚗 kfz",
+            "🔧 autowerkstatt",
+            "🏪 autohaus",
+            "⛽ tankstelle",
+            "🍽️ restaurant",
+            "🏨 hotel",
+            "🥖 bäckerei",
+            "🥩 metzgerei",
+            "👨‍⚕️ arzt",
+            "🦷 zahnarzt",
+            "💊 apotheke",
+            "⚖️ anwalt",
+            "📊 steuerberater",
+            "🏠 immobilien",
+            "🛒 supermarkt",
+            "🌸 blumen",
+            "📚 buchhandlung"
+        ]
+
+    def on_suggestion_selected(self, selected_value: str):
+        """Handle selection from business type suggestions dropdown"""
+        if selected_value and not selected_value.startswith("💡"):
+            # Extract the business type (remove emoji and spaces)
+            business_type = selected_value.split(" ", 1)[1] if " " in selected_value else selected_value
+            self.business_type.delete(0, "end")
+            self.business_type.insert(0, business_type)
+            # Reset dropdown to default
+            self.business_suggestions.set("💡 Häufige Suchbegriffe...")
 
     def update_radius_label(self, value):
         self.radius_label.configure(text=f"{int(value)} km")
@@ -432,40 +501,52 @@ class BusinessScraperAPI:
             # Get coordinates for location
             coordinates = self.get_coordinates(self.location.get())
             if not coordinates:
-                messagebox.showerror("Fehler", "Standort konnte nicht gefunden werden.")
+                self.progress_label.configure(text="❌ Standort nicht gefunden")
+                messagebox.showerror("Fehler",
+                    f"Standort '{self.location.get()}' konnte nicht gefunden werden.\n\n"
+                    f"Versuchen Sie:\n"
+                    f"• Vollständige Ortsnamen (z.B. 'Berlin, Deutschland')\n"
+                    f"• Postleitzahl + Ort (z.B. '10115 Berlin')\n"
+                    f"• Bekannte Städte oder Gemeinden")
                 return
 
             lat, lng = coordinates
             radius = int(self.radius.get()) * 1000  # Convert to meters
             max_results = int(self.max_results.get())
+            business_type = self.business_type.get().strip()
 
             self.progress_label.configure(text="🔍 Geschäfte suchen...")
 
             all_businesses = []
+            api_results = {}
 
             # Try each enabled API
             if self.api_configs['overpass']['enabled']:
                 self.progress_label.configure(text="🗺️ OpenStreetMap durchsuchen...")
-                osm_businesses = self.search_overpass(lat, lng, radius, self.business_type.get())
+                osm_businesses = self.search_overpass(lat, lng, radius, business_type)
                 all_businesses.extend(osm_businesses)
+                api_results['OpenStreetMap'] = len(osm_businesses)
                 self.progress_bar.set(0.2)
 
             if self.api_configs['google_places']['enabled'] and self.api_configs['google_places']['key']:
                 self.progress_label.configure(text="🔍 Google Places durchsuchen...")
-                google_businesses = self.search_google_places(lat, lng, radius, self.business_type.get())
+                google_businesses = self.search_google_places(lat, lng, radius, business_type)
                 all_businesses.extend(google_businesses)
+                api_results['Google Places'] = len(google_businesses)
                 self.progress_bar.set(0.4)
 
             if self.api_configs['yelp']['enabled'] and self.api_configs['yelp']['key']:
                 self.progress_label.configure(text="🍽️ Yelp durchsuchen...")
-                yelp_businesses = self.search_yelp(lat, lng, radius, self.business_type.get())
+                yelp_businesses = self.search_yelp(lat, lng, radius, business_type)
                 all_businesses.extend(yelp_businesses)
+                api_results['Yelp'] = len(yelp_businesses)
                 self.progress_bar.set(0.6)
 
             if self.api_configs['foursquare']['enabled'] and self.api_configs['foursquare']['key']:
                 self.progress_label.configure(text="📍 Foursquare durchsuchen...")
-                fs_businesses = self.search_foursquare(lat, lng, radius, self.business_type.get())
+                fs_businesses = self.search_foursquare(lat, lng, radius, business_type)
                 all_businesses.extend(fs_businesses)
+                api_results['Foursquare'] = len(fs_businesses)
                 self.progress_bar.set(0.8)
 
             # Remove duplicates and limit results
@@ -477,10 +558,38 @@ class BusinessScraperAPI:
             self.update_results_display()
 
             self.progress_bar.set(1.0)
-            self.progress_label.configure(text=f"✅ Fertig! {len(limited_businesses)} Unternehmen gefunden")
+            
+            # Provide detailed feedback
+            if not limited_businesses:
+                self.progress_label.configure(text="❌ Keine passenden Ergebnisse gefunden")
+                self.show_no_results_feedback(business_type, api_results)
+            else:
+                self.progress_label.configure(text=f"✅ Fertig! {len(limited_businesses)} Unternehmen gefunden")
+                
+                # Show API breakdown if multiple APIs were used
+                if len([api for api, count in api_results.items() if count > 0]) > 1:
+                    api_breakdown = ", ".join([f"{api}: {count}" for api, count in api_results.items() if count > 0])
+                    print(f"API Ergebnisse: {api_breakdown}")
 
         except Exception as e:
-            messagebox.showerror("Fehler", f"Fehler beim Durchsuchen: {str(e)}")
+            self.progress_label.configure(text="❌ Fehler beim Durchsuchen")
+            error_msg = str(e)
+            if "timeout" in error_msg.lower():
+                messagebox.showerror("Timeout Fehler",
+                    f"Die Suche hat zu lange gedauert.\n\n"
+                    f"Versuchen Sie:\n"
+                    f"• Kleineren Suchradius wählen\n"
+                    f"• Spezifischere Suchbegriffe verwenden\n"
+                    f"• Später erneut versuchen")
+            elif "connection" in error_msg.lower():
+                messagebox.showerror("Verbindungsfehler",
+                    f"Keine Internetverbindung oder API nicht erreichbar.\n\n"
+                    f"Überprüfen Sie:\n"
+                    f"• Internetverbindung\n"
+                    f"• Firewall-Einstellungen\n"
+                    f"• API-Verfügbarkeit")
+            else:
+                messagebox.showerror("Fehler", f"Unerwarteter Fehler beim Durchsuchen:\n{error_msg}")
         finally:
             self.is_scraping = False
             self.start_button.configure(state="normal")
@@ -507,53 +616,529 @@ class BusinessScraperAPI:
             print(f"Geocoding error: {e}")
             return None
 
+    def show_no_results_feedback(self, business_type: str, api_results: dict):
+        """Show helpful feedback when no results are found"""
+        suggestions = self.get_search_suggestions(business_type)
+        
+        # Create detailed feedback message
+        feedback_parts = [
+            f"Für '{business_type}' wurden keine Ergebnisse gefunden.",
+            "",
+            "📊 API Ergebnisse:"
+        ]
+        
+        for api, count in api_results.items():
+            feedback_parts.append(f"  • {api}: {count} Ergebnisse")
+        
+        feedback_parts.extend([
+            "",
+            "💡 Verbesserungsvorschläge:",
+            "  • Größeren Suchradius wählen",
+            "  • Allgemeinere Begriffe verwenden",
+            "  • Alternative Schreibweisen probieren"
+        ])
+        
+        if suggestions:
+            feedback_parts.extend([
+                "",
+                "🔍 Ähnliche Suchbegriffe:",
+                f"  • {', '.join(suggestions[:5])}"
+            ])
+        
+        messagebox.showinfo("Keine Ergebnisse", "\n".join(feedback_parts))
+
+    def get_search_suggestions(self, business_type: str) -> List[str]:
+        """Generate search suggestions for similar business types"""
+        business_lower = business_type.lower().strip()
+        
+        # Common suggestion mappings
+        suggestion_map = {
+            'fußpflege': ['podologie', 'nagelstudio', 'kosmetik', 'wellness'],
+            'podologie': ['fußpflege', 'nagelstudio', 'physiotherapie'],
+            'friseur': ['kosmetik', 'nagelstudio', 'wellness', 'barbier'],
+            'kfz': ['autowerkstatt', 'autohaus', 'tankstelle', 'reifenservice'],
+            'autowerkstatt': ['kfz', 'autohaus', 'reifenservice'],
+            'restaurant': ['cafe', 'imbiss', 'gaststätte', 'bistro'],
+            'hotel': ['pension', 'gasthof', 'unterkunft'],
+            'arzt': ['zahnarzt', 'apotheke', 'physiotherapie', 'klinik'],
+            'zahnarzt': ['arzt', 'apotheke', 'klinik'],
+            'supermarkt': ['lebensmittel', 'markt', 'bäckerei'],
+            'anwalt': ['steuerberater', 'notar', 'kanzlei'],
+            'immobilien': ['makler', 'hausverwaltung', 'bauunternehmen']
+        }
+        
+        # Direct suggestions
+        if business_lower in suggestion_map:
+            return suggestion_map[business_lower]
+        
+        # Partial match suggestions
+        suggestions = []
+        for key, values in suggestion_map.items():
+            if key in business_lower or business_lower in key:
+                suggestions.extend(values)
+                break
+        
+        # Category-based suggestions
+        if not suggestions:
+            if any(term in business_lower for term in ['auto', 'fahrzeug', 'motor']):
+                suggestions = ['kfz', 'autowerkstatt', 'autohaus', 'tankstelle']
+            elif any(term in business_lower for term in ['beauty', 'schönheit', 'wellness']):
+                suggestions = ['friseur', 'kosmetik', 'massage', 'nagelstudio']
+            elif any(term in business_lower for term in ['essen', 'food', 'gastronomie']):
+                suggestions = ['restaurant', 'cafe', 'imbiss', 'bäckerei']
+            elif any(term in business_lower for term in ['gesundheit', 'medizin', 'health']):
+                suggestions = ['arzt', 'zahnarzt', 'apotheke', 'physiotherapie']
+        
+        return suggestions[:5]  # Limit to 5 suggestions
+
+    def get_search_keywords(self, business_type: str) -> List[str]:
+        """Generate search keywords and synonyms for better matching"""
+        keyword_map = {
+            'fußpflege': ['fußpflege', 'podologie', 'fußpfleger', 'nagelstudio', 'pediküre', 'foot care'],
+            'podologie': ['podologie', 'fußpflege', 'podologe', 'foot care'],
+            'friseur': ['friseur', 'hairdresser', 'salon', 'barbier', 'coiffeur', 'hair'],
+            'kosmetik': ['kosmetik', 'beauty', 'schönheit', 'kosmetikstudio', 'wellness'],
+            'massage': ['massage', 'spa', 'wellness', 'entspannung', 'physiotherapie'],
+            'physiotherapie': ['physiotherapie', 'physio', 'krankengymnastik', 'therapy'],
+            'arzt': ['arzt', 'doctor', 'medizin', 'praxis', 'klinik'],
+            'zahnarzt': ['zahnarzt', 'dentist', 'dental', 'zahnmedizin'],
+            'apotheke': ['apotheke', 'pharmacy', 'medikamente', 'arzneimittel'],
+            'kfz': ['kfz', 'auto', 'fahrzeug', 'werkstatt', 'garage', 'reparatur', 'service'],
+            'autowerkstatt': ['autowerkstatt', 'werkstatt', 'garage', 'auto', 'kfz', 'reparatur'],
+            'autohaus': ['autohaus', 'autohändler', 'car dealer', 'fahrzeughandel'],
+            'tankstelle': ['tankstelle', 'fuel', 'benzin', 'diesel', 'gas station'],
+            'reifenservice': ['reifen', 'tire', 'reifenservice', 'reifenhändler'],
+            'restaurant': ['restaurant', 'gaststätte', 'lokal', 'imbiss', 'bistro'],
+            'hotel': ['hotel', 'pension', 'gasthof', 'unterkunft', 'übernachtung'],
+            'bäckerei': ['bäckerei', 'bakery', 'brot', 'backwaren'],
+            'metzgerei': ['metzgerei', 'fleischerei', 'butcher', 'fleisch'],
+            'anwalt': ['anwalt', 'rechtsanwalt', 'lawyer', 'kanzlei', 'recht'],
+            'steuerberater': ['steuerberater', 'steuerbüro', 'tax', 'steuer'],
+            'versicherung': ['versicherung', 'insurance', 'makler'],
+            'bank': ['bank', 'sparkasse', 'volksbank', 'geldautomat'],
+            'immobilien': ['immobilien', 'real estate', 'makler', 'hausverwaltung'],
+            'supermarkt': ['supermarkt', 'markt', 'lebensmittel', 'grocery'],
+            'blumen': ['blumen', 'florist', 'blumenladen', 'gärtnerei'],
+            'buchhandlung': ['buchhandlung', 'books', 'bücher', 'bookstore']
+        }
+        
+        # Return exact matches or similar terms
+        business_lower = business_type.lower().strip()
+        
+        # Direct match
+        if business_lower in keyword_map:
+            return keyword_map[business_lower]
+        
+        # Partial match
+        for key, keywords in keyword_map.items():
+            if key in business_lower or business_lower in key:
+                return keywords
+        
+        # Return original term if no match found
+        return [business_lower]
+
+    def get_relevant_amenities(self, business_type: str) -> List[str]:
+        """Get relevant OSM amenities for business type"""
+        amenity_map = {
+            # Health & Beauty Services
+            'fußpflege': ['healthcare', 'beauty'],
+            'podologie': ['healthcare', 'beauty'],
+            'friseur': ['hairdresser'],
+            'kosmetik': ['beauty'],
+            'massage': ['spa', 'healthcare'],
+            'physiotherapie': ['healthcare'],
+            'arzt': ['doctors', 'clinic', 'hospital'],
+            'zahnarzt': ['dentist'],
+            'apotheke': ['pharmacy'],
+            
+            # Automotive
+            'kfz': ['car_repair', 'garage', 'fuel'],
+            'autowerkstatt': ['car_repair', 'garage'],
+            'autohaus': ['car_dealer'],
+            'tankstelle': ['fuel'],
+            'reifenservice': ['car_repair'],
+            
+            # Food & Hospitality
+            'restaurant': ['restaurant', 'cafe', 'fast_food'],
+            'hotel': ['hotel', 'motel', 'hostel'],
+            'bäckerei': ['bakery'],
+            'metzgerei': ['butcher'],
+            
+            # Professional Services
+            'anwalt': ['lawyers'],
+            'steuerberater': ['accountant'],
+            'versicherung': ['insurance'],
+            'bank': ['bank', 'atm'],
+            'immobilien': ['estate_agent'],
+            
+            # Retail
+            'supermarkt': ['supermarket'],
+            'blumen': ['florist'],
+            'buchhandlung': ['books']
+        }
+        
+        business_lower = business_type.lower().strip()
+        
+        # Direct match
+        if business_lower in amenity_map:
+            return amenity_map[business_lower]
+        
+        # Partial match
+        for key, amenities in amenity_map.items():
+            if key in business_lower or business_lower in key:
+                return amenities
+        
+        # Fallback - try to infer from keywords
+        keywords = self.get_search_keywords(business_type)
+        for keyword in keywords:
+            if keyword in amenity_map:
+                return amenity_map[keyword]
+        
+        # Default fallback based on common categories
+        if any(term in business_lower for term in ['auto', 'kfz', 'fahrzeug', 'werkstatt']):
+            return ['car_repair', 'garage']
+        elif any(term in business_lower for term in ['arzt', 'medizin', 'gesundheit']):
+            return ['healthcare', 'clinic']
+        elif any(term in business_lower for term in ['essen', 'restaurant', 'gastronomie']):
+            return ['restaurant', 'cafe']
+        
+        # Last resort - return empty list to trigger shop-based search
+        return []
+
+    def get_relevant_shops(self, business_type: str) -> List[str]:
+        """Get relevant OSM shop types for business type"""
+        shop_map = {
+            'fußpflege': ['beauty', 'massage'],
+            'kosmetik': ['beauty', 'cosmetics'],
+            'friseur': ['hairdresser'],
+            'kfz': ['car', 'car_repair', 'car_parts'],
+            'autowerkstatt': ['car_repair', 'car_parts'],
+            'autohaus': ['car'],
+            'reifenservice': ['car_repair', 'tyres'],
+            'bäckerei': ['bakery'],
+            'metzgerei': ['butcher'],
+            'supermarkt': ['supermarket', 'convenience'],
+            'apotheke': ['chemist'],
+            'blumen': ['florist'],
+            'buchhandlung': ['books'],
+            'immobilien': ['estate_agent']
+        }
+        
+        business_lower = business_type.lower().strip()
+        
+        # Direct match
+        if business_lower in shop_map:
+            return shop_map[business_lower]
+        
+        # Partial match
+        for key, shops in shop_map.items():
+            if key in business_lower or business_lower in key:
+                return shops
+        
+        return []
+
     def search_overpass(self, lat: float, lng: float, radius: int, business_type: str) -> List[Dict]:
-        """Search OpenStreetMap using Overpass API"""
+        """Improved OpenStreetMap search with better accuracy"""
+        businesses = []
+        search_keywords = self.get_search_keywords(business_type)
+        
+        try:
+            # Try amenity-based search first
+            amenities = self.get_relevant_amenities(business_type)
+            for amenity in amenities:
+                query = f"""
+                [out:json][timeout:15];
+                (
+                  node["amenity"="{amenity}"](around:{radius},{lat},{lng});
+                  way["amenity"="{amenity}"](around:{radius},{lat},{lng});
+                );
+                out body;
+                """
+                businesses.extend(self.execute_overpass_query(query, search_keywords))
+                if len(businesses) >= 30:  # Limit per amenity type
+                    break
+            
+            # Try shop-based search if needed
+            if len(businesses) < 20:  # If we don't have enough results
+                shop_types = self.get_relevant_shops(business_type)
+                for shop in shop_types:
+                    query = f"""
+                    [out:json][timeout:15];
+                    (
+                      node["shop"="{shop}"](around:{radius},{lat},{lng});
+                      way["shop"="{shop}"](around:{radius},{lat},{lng});
+                    );
+                    out body;
+                    """
+                    businesses.extend(self.execute_overpass_query(query, search_keywords))
+                    if len(businesses) >= 50:  # Total limit
+                        break
+            
+            # Filter results by relevance
+            filtered_businesses = self.filter_relevant_businesses(businesses, search_keywords)
+            return filtered_businesses
+            
+        except Exception as e:
+            print(f"Overpass API error: {e}")
+            return []
+
+    def execute_overpass_query(self, query: str, search_keywords: List[str]) -> List[Dict]:
+        """Execute a single Overpass API query and return formatted results"""
         businesses = []
         try:
-            # Map business types to OSM amenities
-            amenity_map = {
+            url = "https://overpass-api.de/api/interpreter"
+            
+            # Add small delay to avoid rate limiting
+            time.sleep(0.5)
+            
+            response = requests.post(url, data=query, timeout=30)
+            
+            # Check for rate limiting or other errors
+            if response.status_code == 429:
+                print("Rate limited, skipping query...")
+                return []
+            elif response.status_code != 200:
+                print(f"HTTP error {response.status_code}, skipping query...")
+                return []
+            
+            # Handle empty responses
+            try:
+                data = response.json()
+            except ValueError:
+                print("Invalid JSON response, skipping query...")
+                return []
+
+            for element in data.get('elements', []):
+                tags = element.get('tags', {})
+                name = tags.get('name', '')
+
+                # Skip if no name
+                if not name or name == 'Unbekannt':
+                    continue
+
+                # Create business object
+                business = {
+                    'name': name,
+                    'phone': tags.get('phone', ''),
+                    'website': tags.get('website', ''),
+                    'address': self.format_address(tags),
+                    'rating': '',
+                    'api_source': 'OpenStreetMap',
+                    'coordinates': f"{element.get('lat', '')},{element.get('lon', '')}"
+                }
+                businesses.append(business)
+
+        except Exception as e:
+            print(f"Query execution error: {e}")
+        
+        return businesses
+
+    def filter_relevant_businesses(self, businesses: List[Dict], keywords: List[str]) -> List[Dict]:
+        """Filter businesses by keyword relevance"""
+        if not keywords:
+            return businesses
+            
+        filtered = []
+        for business in businesses:
+            name_lower = business['name'].lower()
+            
+            # Check if business name contains relevant keywords
+            is_relevant = any(keyword.lower() in name_lower for keyword in keywords)
+            
+            # Also check for partial matches and common variations
+            if not is_relevant:
+                # Check for common German business suffixes/prefixes
+                business_indicators = ['praxis', 'studio', 'center', 'service', 'shop', 'laden', 'haus', 'hof']
+                has_business_indicator = any(indicator in name_lower for indicator in business_indicators)
+                
+                if has_business_indicator:
+                    # More lenient matching for businesses with clear indicators
+                    is_relevant = any(
+                        keyword.lower()[:3] in name_lower or name_lower[:3] in keyword.lower()
+                        for keyword in keywords if len(keyword) >= 3
+                    )
+            
+            if is_relevant:
+                filtered.append(business)
+        
+        return filtered
+
+    def old_search_overpass_method(self, lat: float, lng: float, radius: int, business_type: str) -> List[Dict]:
+        """Legacy search method - kept for reference"""
+        businesses = []
+        try:
+            # Legacy amenity mapping (kept for fallback)
+            legacy_amenity_map = {
                 'restaurant': ['restaurant', 'cafe', 'fast_food'],
                 'hotel': ['hotel', 'motel', 'hostel'],
                 'zahnarzt': ['dentist'],
                 'arzt': ['doctors', 'clinic', 'hospital'],
                 'bank': ['bank', 'atm'],
                 'shop': ['shop'],
-                'friseur': ['hairdresser']
+                'friseur': ['hairdresser'],
+                'kfz': ['car_repair', 'car_wash', 'car_dealer', 'fuel', 'garage'],
+                'auto': ['car_repair', 'car_wash', 'car_dealer', 'fuel', 'garage'],
+                'fahrzeug': ['car_repair', 'car_wash', 'car_dealer', 'fuel', 'garage'],
+                'werkstatt': ['car_repair', 'garage'],
+                'tankstelle': ['fuel'],
+                'autohaus': ['car_dealer'],
+                'Autowerkstatt': ['car_repair', 'garage'],
+                'taxiunternehmen': ['taxi'],
+                'taxi': ['taxi']
             }
 
-            amenities = amenity_map.get(business_type.lower(), ['restaurant'])
+            # Get amenities for the business type, with fallback logic
+            business_type_lower = business_type.lower().strip()
+            amenities = legacy_amenity_map.get(business_type_lower, [])
+            
+            # If no exact match, try to find partial matches
+            if not amenities:
+                for key, value in legacy_amenity_map.items():
+                    if key in business_type_lower or business_type_lower in key:
+                        amenities = value
+                        break
+            
+            # If still no match, use the business type as a keyword search
+            if not amenities:
+                amenities = ['restaurant']  # Default fallback
 
             for amenity in amenities:
-                query = f"""
-                [out:json][timeout:25];
-                (
-                  node["amenity"="{amenity}"](around:{radius},{lat},{lng});
-                  way["amenity"="{amenity}"](around:{radius},{lat},{lng});
-                  relation["amenity"="{amenity}"](around:{radius},{lat},{lng});
-                );
-                out body;
-                """
+                # Create query with additional filtering for specific business types
+                if business_type_lower in ['kfz', 'auto', 'fahrzeug', 'werkstatt', 'tankstelle', 'autohaus', 'autowerkstatt']:
+                    # For motor vehicle related searches, also include shops with relevant tags
+                    query = f"""
+                    [out:json][timeout:25];
+                    (
+                      node["amenity"="{amenity}"](around:{radius},{lat},{lng});
+                      way["amenity"="{amenity}"](around:{radius},{lat},{lng});
+                      relation["amenity"="{amenity}"](around:{radius},{lat},{lng});
+                      node["shop"~"car|motorcycle|bicycle"](around:{radius},{lat},{lng});
+                      way["shop"~"car|motorcycle|bicycle"](around:{radius},{lat},{lng});
+                      relation["shop"~"car|motorcycle|bicycle"](around:{radius},{lat},{lng});
+                    );
+                    out body;
+                    """
+                elif business_type_lower in ['taxiunternehmen', 'taxi']:
+                    # For taxi searches, use simpler query to avoid timeouts
+                    query = f"""
+                    [out:json][timeout:25];
+                    (
+                      node["amenity"="{amenity}"](around:{radius},{lat},{lng});
+                      way["amenity"="{amenity}"](around:{radius},{lat},{lng});
+                      relation["amenity"="{amenity}"](around:{radius},{lat},{lng});
+                    );
+                    out body;
+                    """
+                else:
+                    # Standard query for other business types
+                    query = f"""
+                    [out:json][timeout:25];
+                    (
+                      node["amenity"="{amenity}"](around:{radius},{lat},{lng});
+                      way["amenity"="{amenity}"](around:{radius},{lat},{lng});
+                      relation["amenity"="{amenity}"](around:{radius},{lat},{lng});
+                    );
+                    out body;
+                    """
 
                 url = "https://overpass-api.de/api/interpreter"
+                
+                # Add small delay to avoid rate limiting
+                time.sleep(0.5)
+                
                 response = requests.post(url, data=query, timeout=30)
-                data = response.json()
+                
+                # Check for rate limiting or other errors
+                if response.status_code == 429:
+                    print(f"Rate limited for {amenity}, skipping...")
+                    continue
+                elif response.status_code != 200:
+                    print(f"HTTP error {response.status_code} for {amenity}, skipping...")
+                    continue
+                
+                # Handle empty responses
+                try:
+                    data = response.json()
+                except ValueError:
+                    print(f"Invalid JSON response for {amenity}, skipping...")
+                    continue
 
                 for element in data.get('elements', []):
                     tags = element.get('tags', {})
                     name = tags.get('name', 'Unbekannt')
 
-                    if name and name != 'Unbekannt':
-                        business = {
-                            'name': name,
-                            'phone': tags.get('phone', ''),
-                            'website': tags.get('website', ''),
-                            'address': self.format_address(tags),
-                            'rating': '',
-                            'api_source': 'OpenStreetMap',
-                            'coordinates': f"{element.get('lat', '')},{element.get('lon', '')}"
-                        }
-                        businesses.append(business)
+                    # For taxi searches, be more lenient with names
+                    if business_type_lower in ['taxiunternehmen', 'taxi']:
+                        # Include businesses even if they don't have a name, as long as they have amenity=taxi
+                        if not name or name == 'Unbekannt':
+                            if tags.get('amenity') == 'taxi':
+                                name = 'Taxi Service'  # Give it a default name
+                            else:
+                                continue  # Skip if no name and not a taxi amenity
+                    elif not (name and name != 'Unbekannt'):
+                        continue
+
+                    # Additional filtering for Kfz/motor vehicle related searches
+                    if business_type_lower in ['kfz', 'auto', 'fahrzeug', 'werkstatt', 'tankstelle', 'autohaus', 'autowerkstatt']:
+                        # Check if this business is actually related to motor vehicles
+                        is_vehicle_related = False
+                        
+                        # Check amenity type
+                        amenity = tags.get('amenity', '')
+                        if amenity in ['car_repair', 'car_wash', 'car_dealer', 'fuel', 'garage']:
+                            is_vehicle_related = True
+                        
+                        # Check shop type
+                        shop = tags.get('shop', '')
+                        if shop in ['car', 'motorcycle', 'bicycle', 'car_repair', 'car_parts', 'motorcycle_repair']:
+                            is_vehicle_related = True
+                        
+                        # Check name for vehicle-related keywords
+                        name_lower = name.lower()
+                        vehicle_keywords = ['auto', 'kfz', 'fahrzeug', 'werkstatt', 'garage', 'tankstelle', 'autohaus', 'reparatur', 'service', 'car', 'motor', 'bike', 'karosserie', 'performance', 'tuning', 'teile', 'reifen', 'quadcenter', 'zweirad']
+                        if any(keyword in name_lower for keyword in vehicle_keywords):
+                            is_vehicle_related = True
+                        
+                        # Only include if it's vehicle-related
+                        if not is_vehicle_related:
+                            continue
+                    
+                    # Additional filtering for taxi-related searches
+                    elif business_type_lower in ['taxiunternehmen', 'taxi']:
+                        # Check if this business is actually related to taxi services
+                        is_taxi_related = False
+                        
+                        # Check amenity type
+                        amenity = tags.get('amenity', '')
+                        if amenity == 'taxi':
+                            is_taxi_related = True
+                        
+                        # Check operator for taxi-related keywords
+                        operator = tags.get('operator', '').lower()
+                        if 'taxi' in operator:
+                            is_taxi_related = True
+                        
+                        # Check name for taxi-related keywords
+                        name_lower = name.lower()
+                        taxi_keywords = ['taxi', 'taxiunternehmen', 'funk', 'ruf', 'mietwagen', 'transfer', 'shuttle', 'chauffeur', 'limousine']
+                        if any(keyword in name_lower for keyword in taxi_keywords):
+                            is_taxi_related = True
+                        
+                        # Only include if it's taxi-related
+                        if not is_taxi_related:
+                            continue
+
+                    # Create business object for all valid businesses
+                    business = {
+                        'name': name,
+                        'phone': tags.get('phone', ''),
+                        'website': tags.get('website', ''),
+                        'address': self.format_address(tags),
+                        'rating': '',
+                        'api_source': 'OpenStreetMap',
+                        'coordinates': f"{element.get('lat', '')},{element.get('lon', '')}"
+                    }
+                    businesses.append(business)
 
                 if len(businesses) >= 50:  # Limit per API
                     break
@@ -727,8 +1312,13 @@ class BusinessScraperAPI:
         for item in self.tree.get_children():
             self.tree.delete(item)
 
-        # Add new results
-        for i, business in enumerate(self.scraped_data, 1):
+        # Filter data if filter is enabled
+        filtered_data = self.scraped_data
+        if hasattr(self, 'filter_no_website') and self.filter_no_website.get():
+            filtered_data = [business for business in self.scraped_data if not business.get('website', '')]
+
+        # Add filtered results
+        for i, business in enumerate(filtered_data, 1):
             website_status = "✅ Ja" if business['website'] else "❌ Nein"
 
             self.tree.insert('', 'end', values=(
@@ -741,7 +1331,15 @@ class BusinessScraperAPI:
                 business['api_source']
             ))
 
-        self.results_count_label.configure(text=f"Gefunden: {len(self.scraped_data)}")
+        # Update count to show filtered results
+        display_count = len(filtered_data)
+        total_count = len(self.scraped_data)
+        
+        if display_count != total_count:
+            self.results_count_label.configure(text=f"Angezeigt: {display_count} von {total_count}")
+        else:
+            self.results_count_label.configure(text=f"Gefunden: {total_count}")
+        
         self.root.update()
 
     def clear_results(self):
@@ -858,7 +1456,7 @@ class BusinessScraperAPI:
         """Save API keys to config file"""
         try:
             config_data = {
-                'api_keys': {key: config['key'] for key, config in self.api_configs.items()},
+                'api_keys': {key: config.get('key', '') for key, config in self.api_configs.items()},
                 'last_updated': datetime.now().isoformat()
             }
             with open('api_config.json', 'w') as f:
@@ -882,6 +1480,111 @@ class BusinessScraperAPI:
     def run(self):
         self.root.protocol("WM_DELETE_WINDOW", self.on_closing)
         self.root.mainloop()
+
+    def apply_filter(self):
+        """Apply filter to show only companies without websites"""
+        self.update_results_display()
+
+    def on_right_click(self, event):
+        """Handle right-click to show context menu"""
+        # Get the item that was clicked
+        item = self.tree.identify_row(event.y)
+        if item:
+            # Select the item
+            self.tree.selection_set(item)
+            
+            # Get company data
+            values = self.tree.item(item, 'values')
+            if values:
+                company_name = values[1]  # Company name is in column 1
+                
+                # Create context menu
+                context_menu = tk.Menu(self.root, tearoff=0)
+                context_menu.add_command(label=f"📋 '{company_name}' kopieren", 
+                                       command=lambda: self.copy_to_clipboard(company_name))
+                context_menu.add_command(label="📋 Telefonnummer kopieren", 
+                                       command=lambda: self.copy_phone_to_clipboard(item))
+                context_menu.add_command(label="📋 Adresse kopieren", 
+                                       command=lambda: self.copy_address_to_clipboard(item))
+                
+                # Try to post the menu at the cursor position
+                try:
+                    context_menu.tk_popup(event.x_root, event.y_root)
+                finally:
+                    context_menu.grab_release()
+
+    def on_mouse_motion(self, event):
+        """Track mouse movement to identify hovered item"""
+        item = self.tree.identify_row(event.y)
+        self.current_hovered_item = item
+
+    def on_ctrl_click(self, event):
+        """Handle Ctrl+Click to open company in browser"""
+        # Use the hovered item if available, otherwise fall back to click position
+        item = self.current_hovered_item or self.tree.identify_row(event.y)
+        
+        if item:
+            try:
+                # Get company data from scraped_data
+                values = self.tree.item(item, 'values')
+                if values and len(values) > 0:
+                    # Find the original company data by name (more reliable than index)
+                    company_name = values[1]  # Company name is in column 1
+                    
+                    # Find the company in scraped_data by name
+                    company = None
+                    for business in self.scraped_data:
+                        display_name = business['name'][:50] + "..." if len(business['name']) > 50 else business['name']
+                        if display_name == company_name or business['name'] == company_name:
+                            company = business
+                            break
+                    
+                    if company:
+                        # Create a Google search URL for the company
+                        search_query = f"{company['name']} {company.get('address', '')}".strip()
+                        search_url = f"https://www.google.com/search?q={requests.utils.quote(search_query)}"
+                        
+                        # Open in browser
+                        webbrowser.open(search_url)
+                        messagebox.showinfo("Browser geöffnet", f"Suche nach '{company['name']}' im Browser gestartet!")
+                    else:
+                        messagebox.showwarning("Fehler", "Unternehmensdaten nicht gefunden!")
+            except Exception as e:
+                messagebox.showerror("Fehler", f"Fehler beim Öffnen des Browsers: {str(e)}")
+
+    def on_left_click(self, event):
+        """Handle regular left-click (for selection)"""
+        pass  # Let the tree handle selection normally
+
+    def copy_to_clipboard(self, text):
+        """Copy text to clipboard"""
+        self.root.clipboard_clear()
+        self.root.clipboard_append(text)
+        messagebox.showinfo("Kopiert", f"'{text}' wurde in die Zwischenablage kopiert!")
+
+    def copy_phone_to_clipboard(self, item):
+        """Copy phone number to clipboard"""
+        values = self.tree.item(item, 'values')
+        if values:
+            phone = values[2]  # Phone is in column 2
+            if phone and phone != "Nicht verfügbar":
+                self.root.clipboard_clear()
+                self.root.clipboard_append(phone)
+                messagebox.showinfo("Kopiert", f"Telefonnummer '{phone}' wurde kopiert!")
+            else:
+                messagebox.showwarning("Warnung", "Keine Telefonnummer verfügbar!")
+
+    def copy_address_to_clipboard(self, item):
+        """Copy address to clipboard"""
+        values = self.tree.item(item, 'values')
+        if values:
+            address = values[4]  # Address is in column 4
+            if address and address != "Nicht verfügbar":
+                self.root.clipboard_clear()
+                self.root.clipboard_append(address)
+                messagebox.showinfo("Kopiert", f"Adresse '{address}' wurde kopiert!")
+            else:
+                messagebox.showwarning("Warnung", "Keine Adresse verfügbar!")
 
     def on_closing(self):
         self.save_api_keys()
